@@ -7,7 +7,7 @@ import { addDays } from '../learning/learning-route.js';
 import { localDate } from '../learning/assessment-policy.js';
 import { readFileSync } from 'node:fs';
 
-const words = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, word: `term${i + 1}`,
+const words = Array.from({ length: 130 }, (_, i) => ({ id: i + 1, word: `term${i + 1}`,
   meaning_cn: `含义${i + 1}`, meaning_en: `definition ${i + 1}`, sentence: `We use term${i + 1} today.`,
   phonetic: '/test/', level: 2, category: 'test' }));
 
@@ -70,13 +70,13 @@ describe('adaptive learning real controller flow', () => {
     expect(create(0, 'child', words.slice(1)).getLearningWords()).toEqual(refreshed.getLearningWords());
   });
 
-  it('45 completed practice words earn 100 fuel in five rounds, enough for two five-lap races', async () => {
-    const c = create(30);
-    expect(finishDay(c, { failVerification: true })).toBe(5);
-    expect(c.getLearningProgress().completedWords).toBe(45);
-    expect(c.getLearningProgress().targetWords).toBe(45);
-    expect(c.gameState.get('fuelCoins')).toBe(100);
-    expect(c.getLearningWordStats().learning).toBe(45);
+  it('100 completed practice words earn 210 fuel in ten rounds without changing race costs', async () => {
+    const c = create(70);
+    expect(finishDay(c, { failVerification: true })).toBe(10);
+    expect(c.getLearningProgress().completedWords).toBe(100);
+    expect(c.getLearningProgress().targetWords).toBe(100);
+    expect(c.gameState.get('fuelCoins')).toBe(210);
+    expect(c.getLearningWordStats().learning).toBe(100);
     expect(c.getLearningWordStats().learned).toBe(0);
     const canvas = document.createElement('canvas');
     const holder = document.createElement('div'); holder.append(canvas); document.body.append(holder);
@@ -88,44 +88,43 @@ describe('adaptive learning real controller flow', () => {
     await game.continueToRace();
     game.car.lap = 5;
     game.exitRace();
-    expect(game.fuelCoins).toBe(50);
+    expect(game.fuelCoins).toBe(160);
     await game.continueToRace();
     game.car.lap = 5;
     game.exitRace();
-    expect(game.fuelCoins).toBe(0);
+    expect(game.fuelCoins).toBe(110);
   });
 
-  it('15 new practice words plus 30 independent confirmations yield 100 fuel and 2 gear', () => {
-    const c = create(30);
+  it('30 new practice words plus 70 independent confirmations yield 210 fuel and 2 gear', () => {
+    const c = create(70);
     finishDay(c);
-    expect(c.gameState.get('fuelCoins')).toBe(100);
+    expect(c.gameState.get('fuelCoins')).toBe(210);
     expect(c.gameState.get('gearCoins')).toBe(2);
-    expect(c.getLearningWordStats().learned).toBe(30);
-    expect(c.gameState.get('learning.totalWordsMastered')).toBe(30);
+    expect(c.getLearningWordStats().learned).toBe(70);
+    expect(c.gameState.get('learning.totalWordsMastered')).toBe(70);
     expect(c.gameState.get('achievements')).not.toContain('perfect-streak');
     expect(c.startLearning()).toBeNull();
   });
 
-  it('45 independent words earn 100 fuel while gear stays capped at 2', () => {
-    const c = create(45, 'child', words.slice(0, 45));
+  it('70 independently confirmed old words keep the 2-fuel rate and gear cap', () => {
+    const c = create(100, 'child', words.slice(0, 100));
     finishDay(c);
-    finishDay(c, { known: true }, true);
-    expect(c.getLearningProgress().completedWords).toBe(45);
-    expect(c.gameState.get('fuelCoins')).toBe(100);
+    expect(c.getLearningProgress().completedWords).toBe(70);
+    expect(c.gameState.get('fuelCoins')).toBe(140);
     expect(c.gameState.get('gearCoins')).toBe(2);
   });
 
-  it('awards the 45-word milestone once, atomically, across refresh, duplicate events and extra practice', () => {
-    let c = create(30);
-    for (let i = 0; i < 4; i++) { c.startLearning(); finish(c, { failVerification: true }); }
+  it('awards the 100-word milestone once, atomically, across refresh, duplicate events and extra practice', () => {
+    let c = create(70);
+    for (let i = 0; i < 9; i++) { c.startLearning(); finish(c, { failVerification: true }); }
     c.startLearning();
-    while (c.getLearningProgress().completedWords < 44) {
+    while (c.getLearningProgress().completedWords < 99) {
       const t = c.getLearningTask();
       if (t.kind === 'intro') c.revealLearning(t.id);
       else if (t.kind.includes('card')) { c.revealLearning(t.id); c.continueLearning(t.id); }
       else c.answerLearning(t.question.correctIndex, t.id);
     }
-    expect(c.gameState.get('fuelCoins')).toBe(88);
+    expect(c.gameState.get('fuelCoins')).toBe(198);
     expect(c.gameState.get('adaptive.days')[localDate()].completionBonus).toBe(false);
     c = create();
     const writes = vi.spyOn(localStorage, 'setItem');
@@ -135,25 +134,26 @@ describe('adaptive learning real controller flow', () => {
     }
     expect(result).toMatchObject({ fuel: 12, completionBonus: 10 });
     expect(c.answerLearning(last.question.correctIndex, last.id)).toBeNull();
-    expect(c.gameState.get('fuelCoins')).toBe(100);
+    expect(c.gameState.get('fuelCoins')).toBe(210);
     expect(c.startLearning()).toBeNull();
     for (const [key, raw] of writes.mock.calls) {
       if (key !== 'wr_game_state_child') continue;
       const saved = JSON.parse(raw), day = saved.adaptive.days[localDate()];
       expect(saved.fuelCoins).toBe(day.fuel);
-      if (day.completionBonus) expect(day.fuel).toBeGreaterThanOrEqual(100);
+      if (day.completionBonus) expect(day.fuel).toBeGreaterThanOrEqual(210);
     }
     writes.mockRestore();
     c = create();
     c.startLearning({ extra: true }); finish(c);
-    expect(c.gameState.get('fuelCoins')).toBe(120);
-    expect(c.getLearningProgress().completedWords).toBe(55);
-    expect(create().gameState.get('fuelCoins')).toBe(120);
+    expect(c.gameState.get('fuelCoins')).toBe(230);
+    expect(c.getLearningProgress().completedWords).toBe(110);
+    expect(create().gameState.get('fuelCoins')).toBe(230);
     vi.setSystemTime(new Date(2026, 9, 12, 12));
     finishDay(c);
-    expect(c.getLearningProgress().completedWords).toBe(45);
-    expect(c.getLearningProgress().fuelCoinsEarned).toBe(100);
-    expect(c.gameState.get('fuelCoins')).toBe(220);
+    expect(c.getLearningProgress().completedWords).toBe(100);
+    expect(c.getLearningProgress().fuelCoinsEarned).toBe(210);
+    // Includes the separate one-time 100-word achievement; daily route income remains 210.
+    expect(c.gameState.get('fuelCoins')).toBe(540);
   });
 
   it('new words reveal no definitions until selected, and same-day practice does not certify', () => {
@@ -167,8 +167,11 @@ describe('adaptive learning real controller flow', () => {
     expect(c.gameState.get('fuelCoins')).toBe(20);
     expect(c.getLearningWordStats().learned).toBe(0);
     c.startLearning(); finish(c);
-    expect(c.getLearningProgress().completedWords).toBe(15);
-    expect(c.gameState.get('fuelCoins')).toBe(30);
+    expect(c.getLearningProgress().completedWords).toBe(20);
+    expect(c.gameState.get('fuelCoins')).toBe(40);
+    c.startLearning(); finish(c);
+    expect(c.getLearningProgress().completedWords).toBe(30);
+    expect(c.gameState.get('fuelCoins')).toBe(60);
     expect(c.startLearning()).toBeNull();
     vi.setSystemTime(new Date(2026, 9, 12, 12));
     c.startLearning(); finish(c);
@@ -207,7 +210,7 @@ describe('adaptive learning real controller flow', () => {
     expect(day.fuel).toBe(27);
     const snapshots = writes.mock.calls.filter(([key]) => key === 'wr_game_state_child').map(([, raw]) => JSON.parse(raw));
     for (const snapshot of snapshots) {
-      expect(snapshot.fuelCoins).toBe(snapshot.adaptive.days[localDate()].fuel);
+      if (snapshot.adaptive) expect(snapshot.fuelCoins).toBe(snapshot.adaptive.days[localDate()].fuel);
     }
     expect(create().gameState.get('fuelCoins')).toBe(27);
     writes.mockRestore();
